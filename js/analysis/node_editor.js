@@ -450,6 +450,69 @@ const NODE_TYPES = {
             return { out };
         }
     },
+    'RollingStats': {
+        category: 'Signal Ops', name: 'Rolling Stats (Avg/Median/Mode)',
+        inputs: [
+            { name: 'sig', type: 'signal' },
+            { name: 'window', type: 'number' },
+            { name: 'precision', type: 'number' }
+        ],
+        params: [
+            { name: 'operation', type: 'string', default: 'mean', options: ['mean', 'median', 'mode', 'min', 'max', 'std', 'rms', 'sum'] },
+            { name: 'window', type: 'number', default: 5 },
+            { name: 'align', type: 'string', default: 'center', options: ['center', 'trailing', 'leading'] },
+            { name: 'edgeMode', type: 'string', default: 'shrink', options: ['shrink', 'edge', 'nan'] },
+            { name: 'precision', type: 'number', default: -1 }
+        ],
+        outputs: [{ name: 'out', type: 'signal' }],
+        exec: (inputs, params, node) => {
+            if (!inputs.sig || !_isSignalOrArray(inputs.sig)) throw new Error("No signal input");
+            if (!window.applyRollingStat) throw new Error("Missing applyRollingStat function");
+
+            let s = _toFloat32(inputs.sig);
+            let w = inputs.window !== undefined ? parseInt(inputs.window) : parseInt(params.window);
+            if (isNaN(w) || w < 1) w = 1;
+
+            let p = inputs.precision !== undefined ? parseInt(inputs.precision) : parseInt(params.precision);
+            if (isNaN(p)) p = -1;
+
+            let operation = params.operation || 'mean';
+            let align = params.align || 'center';
+            let edgeMode = params.edgeMode || 'shrink';
+
+            let out = window.applyRollingStat(s, {
+                operation,
+                window: w,
+                align,
+                edgeMode,
+                precision: p
+            });
+
+            if (node && node.el) {
+                let statusDiv = node.el.querySelector('.ne-rolling-status');
+                if (!statusDiv) {
+                    statusDiv = document.createElement('div');
+                    statusDiv.className = 'ne-rolling-status';
+                    statusDiv.style.padding = '4px 6px';
+                    statusDiv.style.marginTop = '6px';
+                    statusDiv.style.background = 'rgba(233, 30, 99, 0.12)';
+                    statusDiv.style.border = '1px solid var(--ne-cat-signalops)';
+                    statusDiv.style.borderRadius = '3px';
+                    statusDiv.style.fontSize = '11px';
+                    statusDiv.style.color = 'var(--text-main)';
+                    node.el.appendChild(statusDiv);
+                }
+                if (operation === 'mode') {
+                    let effPrec = p >= 0 ? Math.min(9, p) : ((window.state && window.state.dataPrecision !== undefined) ? window.state.dataPrecision : 3);
+                    statusDiv.textContent = `✓ ${operation} (w=${w}, ${align}, prec=${effPrec})`;
+                } else {
+                    statusDiv.textContent = `✓ ${operation} (w=${w}, ${align})`;
+                }
+            }
+
+            return { out };
+        }
+    },
     'ExtractRegionWaveforms': {
         category: 'Signal Ops', name: 'Extract Region Waveforms',
         inputs: [
@@ -1737,7 +1800,7 @@ class NodeEditor {
 
         // Delete key
         document.addEventListener('keydown', e => {
-            if ((e.key === 'Delete' || e.key === 'Backspace') && e.target.tagName !== 'INPUT') {
+            if ((e.key === 'Delete' || e.key === 'Backspace') && e.target.tagName !== 'INPUT' && e.target.tagName !== 'SELECT' && e.target.tagName !== 'TEXTAREA') {
                 this.deleteSelected();
             }
         });
@@ -1821,7 +1884,7 @@ class NodeEditor {
 
         // Node Drag interactions
         el.addEventListener('mousedown', e => {
-            if (e.target.classList.contains('ne-port') || e.target.tagName === 'INPUT' || e.target.tagName === 'BUTTON') return;
+            if (e.target.classList.contains('ne-port') || e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || e.target.tagName === 'BUTTON') return;
             e.stopPropagation();
             if (!e.shiftKey) this.clearSelection();
             this.selectNode(id, true);
